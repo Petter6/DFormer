@@ -190,3 +190,5 @@ results/
 plot_results_dir.py
 plot_vergelijk_bestanden.py
 trainpre_check.png
+
+wandb/

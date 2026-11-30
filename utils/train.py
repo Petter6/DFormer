@@ -27,8 +27,6 @@ import wandb
 from collections import deque
 
 # from eval import evaluate_mid
-
-
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", help="train config file path")
 parser.add_argument("--gpus", default=2, type=int, help="used gpu number")
@@ -123,348 +121,313 @@ def set_seed(seed):
 
 
 with Engine(custom_parser=parser) as engine:
-    with wandb.init(project="FashionMnist-occ") as run:
-        wandb.define_metric("rm5", summary="max")
-        config = getattr(import_module(args.config), "C")
-        logger = get_logger(config.log_dir, config.log_file, rank=engine.local_rank)
-        # check if pad_SUNRGBD is used correctly
-        if args.pad_SUNRGBD and config.dataset_name != "SUNRGBD":
-            args.pad_SUNRGBD = False
-            logger.warning("pad_SUNRGBD is only used for SUNRGBD dataset")
-        if (args.pad_SUNRGBD) and (not config.backbone.startswith("DFormerv2")):
-            raise ValueError("DFormerv1 is not recommended with pad_SUNRGBD")
-        if (
-            (not args.pad_SUNRGBD)
-            and config.backbone.startswith("DFormerv2")
-            and config.dataset_name == "SUNRGBD"
-        ):
-            raise ValueError("DFormerv2 is not recommended without pad_SUNRGBD")
-        config.pad = args.pad_SUNRGBD
+    config = getattr(import_module(args.config), "C")
+    logger = get_logger(config.log_dir, config.log_file, rank=engine.local_rank)
+    # check if pad_SUNRGBD is used correctly
+    if args.pad_SUNRGBD and config.dataset_name != "SUNRGBD":
+        args.pad_SUNRGBD = False
+        logger.warning("pad_SUNRGBD is only used for SUNRGBD dataset")
+    if (args.pad_SUNRGBD) and (not config.backbone.startswith("DFormerv2")):
+        raise ValueError("DFormerv1 is not recommended with pad_SUNRGBD")
+    if (
+        (not args.pad_SUNRGBD)
+        and config.backbone.startswith("DFormerv2")
+        and config.dataset_name == "SUNRGBD"
+    ):
+        raise ValueError("DFormerv2 is not recommended without pad_SUNRGBD")
+    config.pad = args.pad_SUNRGBD
 
-        # hier de config updaten (mask, augmentaties, ds_size)
-        # hier ook de weights and biases sweep doen
-        config.lr = run.config.get("lr", config.lr)
-        config.batch_size = run.config.get("batch_size", config.batch_size)
-        config.weight_decay = run.config.get("weight_decay", config.weight_decay)
-        config.bn_momentum = run.config.get("bn_momentum", config.bn_momentum)
-        config.drop_path_rate = run.config.get("drop_path_rate", config.drop_path_rate)
+    config.mask = args.mask
+    config.augmentaties = args.augmentaties
+    config.seed = args.seed
 
-        config.niters_per_epoch = config.num_train_imgs // config.batch_size + 1
+    if args.epochs != 0:
+        config.nepochs = args.epochs
 
-        config.mask = args.mask
-        config.augmentaties = args.augmentaties
-        config.seed = args.seed
+    if args.use_seed:
+        set_seed(config.seed)
+        logger.info(f"set seed {config.seed}")
+    else:
+        torch.backends.cudnn.enabled = True
+        torch.backends.cudnn.benchmark = True
+        logger.info("use random seed")
 
-        if args.epochs != 0:
-            config.nepochs = args.epochs
+    # assert not (args.compile and args.syncbn), "syncbn is not supported in compile mode"
+    if not args.compile and args.compile_mode != "default":
+        logger.warning(
+            "compile_mode is only valid when compile is enabled, ignoring compile_mode"
+        )
 
-        rm5 = deque(maxlen=5)
+    train_loader, train_sampler = get_train_loader(engine, RGBXDataset, config)
 
-        if args.use_seed:
-            set_seed(config.seed)
-            logger.info(f"set seed {config.seed}")
-        else:
-            torch.backends.cudnn.enabled = True
-            torch.backends.cudnn.benchmark = True
-            logger.info("use random seed")
-
-        # assert not (args.compile and args.syncbn), "syncbn is not supported in compile mode"
-        if not args.compile and args.compile_mode != "default":
-            logger.warning(
-                "compile_mode is only valid when compile is enabled, ignoring compile_mode"
-            )
-
-        train_loader, train_sampler = get_train_loader(engine, RGBXDataset, config)
-
-        if args.gpus == 2:
-            if args.mst and args.compile and args.compile_mode == "reduce-overhead":
-                val_dl_factor = 0.25
-            elif args.mst and not args.val_amp:
-                val_dl_factor = 1.5
-            elif args.mst and args.val_amp:
-                val_dl_factor = 1.3
-            else:
-                val_dl_factor = 2
-        elif args.gpus == 4:
-            if args.mst and args.compile and args.compile_mode == "reduce-overhead":
-                val_dl_factor = 0.25
-            elif args.mst and not args.val_amp:
-                val_dl_factor = 1.5
-            elif args.mst and args.val_amp:
-                val_dl_factor = 0.6
-            else:
-                val_dl_factor = 2
-        else:
+    if args.gpus == 2:
+        if args.mst and args.compile and args.compile_mode == "reduce-overhead":
+            val_dl_factor = 0.25
+        elif args.mst and not args.val_amp:
             val_dl_factor = 1.5
-
-        val_dl_factor = 1  # TODO: remove this line
-        val_loader, val_sampler = get_val_loader(
-            engine,
-            RGBXDataset,
-            config,
-            val_batch_size=(
-                int(config.batch_size * val_dl_factor)
-                if config.dataset_name != "SUNRGBD"
-                else int(args.gpus)
-            ),
-        )
-        logger.info(f"val dataset len:{len(val_loader) * int(args.gpus)}")
-
-        logger.info("args parsed:")
-        for k in args.__dict__:
-            logger.info(k + ": " + str(args.__dict__[k]))
-
-        criterion = nn.CrossEntropyLoss(reduction="none", ignore_index=config.background)
-
-        if args.syncbn:
-            BatchNorm2d = nn.SyncBatchNorm
-            logger.info("using syncbn")
+        elif args.mst and args.val_amp:
+            val_dl_factor = 1.3
         else:
-            BatchNorm2d = nn.BatchNorm2d
-            logger.info("using regular bn")
+            val_dl_factor = 2
+    elif args.gpus == 4:
+        if args.mst and args.compile and args.compile_mode == "reduce-overhead":
+            val_dl_factor = 0.25
+        elif args.mst and not args.val_amp:
+            val_dl_factor = 1.5
+        elif args.mst and args.val_amp:
+            val_dl_factor = 0.6
+        else:
+            val_dl_factor = 2
+    else:
+        val_dl_factor = 1.5
 
-        model = segmodel(
-            cfg=config,
-            criterion=criterion,
-            norm_layer=BatchNorm2d,
-            syncbn=args.syncbn,
-        )
-        # weight=torch.load('checkpoints/NYUv2_DFormer_Large.pth')['model']
-        # w_list=list(weight.keys())
-        # # for k in w_list:
-        # #     weight[k[7:]] = weight[k]
-        # print('load model')
-        # model.load_state_dict(weight)
+    val_dl_factor = 1  # TODO: remove this line
+    val_loader, val_sampler = get_val_loader(
+        engine,
+        RGBXDataset,
+        config,
+        val_batch_size=(
+            int(config.batch_size * val_dl_factor)
+            if config.dataset_name != "SUNRGBD"
+            else int(args.gpus)
+        ),
+    )
+    logger.info(f"val dataset len:{len(val_loader) * int(args.gpus)}")
 
+    logger.info("args parsed:")
+    for k in args.__dict__:
+        logger.info(k + ": " + str(args.__dict__[k]))
+
+    criterion = nn.CrossEntropyLoss(reduction="none", ignore_index=config.background)
+
+    if args.syncbn:
+        BatchNorm2d = nn.SyncBatchNorm
+        logger.info("using syncbn")
+    else:
+        BatchNorm2d = nn.BatchNorm2d
+        logger.info("using regular bn")
+
+    model = segmodel(
+        cfg=config,
+        criterion=criterion,
+        norm_layer=BatchNorm2d,
+        syncbn=args.syncbn,
+    )
+    # weight=torch.load('checkpoints/NYUv2_DFormer_Large.pth')['model']
+    # w_list=list(weight.keys())
+    # # for k in w_list:
+    # #     weight[k[7:]] = weight[k]
+    # print('load model')
+    # model.load_state_dict(weight)
+
+    base_lr = config.lr
+
+    if engine.distributed:
         base_lr = config.lr
 
-        if engine.distributed:
-            base_lr = config.lr
+    params_list = []
+    params_list = group_weight(params_list, model, BatchNorm2d, base_lr)
+    # params_list = configure_optimizers(model, base_lr, config.weight_decay)
 
-        params_list = []
-        params_list = group_weight(params_list, model, BatchNorm2d, base_lr)
-        # params_list = configure_optimizers(model, base_lr, config.weight_decay)
-
-        if config.optimizer == "AdamW":
-            optimizer = torch.optim.AdamW(
-                params_list,
-                lr=base_lr,
-                betas=(0.9, 0.999),
-                weight_decay=config.weight_decay,
-            )
-        elif config.optimizer == "SGDM":
-            optimizer = torch.optim.SGD(
-                params_list,
-                lr=base_lr,
-                momentum=config.momentum,
-                weight_decay=config.weight_decay,
-            )
-        else:
-            raise NotImplementedError
-
-        total_iteration = config.nepochs * config.niters_per_epoch
-
-        lr_policy = WarmUpPolyLR(
-            base_lr,
-            config.lr_power,
-            total_iteration,
-            config.niters_per_epoch * config.warm_up_epoch,
+    if config.optimizer == "AdamW":
+        optimizer = torch.optim.AdamW(
+            params_list,
+            lr=base_lr,
+            betas=(0.9, 0.999),
+            weight_decay=config.weight_decay,
         )
-        if engine.distributed:
-            logger.info(".............distributed training.............")
-            if torch.cuda.is_available():
-                model.cuda()
-                model = DistributedDataParallel(
-                    model,
-                    device_ids=[engine.local_rank],
-                    output_device=engine.local_rank,
-                    find_unused_parameters=False,
-                )
-        else:
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            model.to(device)
+    elif config.optimizer == "SGDM":
+        optimizer = torch.optim.SGD(
+            params_list,
+            lr=base_lr,
+            momentum=config.momentum,
+            weight_decay=config.weight_decay,
+        )
+    else:
+        raise NotImplementedError
 
-        engine.register_state(dataloader=train_loader, model=model, optimizer=optimizer)
-        if engine.continue_state_object:
-            engine.restore_checkpoint()
+    total_iteration = config.nepochs * config.niters_per_epoch
 
-        optimizer.zero_grad()
-
-        logger.info("begin trainning:")
-        data_setting = {
-            "rgb_root": config.rgb_root_folder,
-            "rgb_format": config.rgb_format,
-            "gt_root": config.gt_root_folder,
-            "gt_format": config.gt_format,
-            "transform_gt": config.gt_transform,
-            "x_root": config.x_root_folder,
-            "x_format": config.x_format,
-            "x_single_channel": config.x_is_single_channel,
-            "class_names": config.class_names,
-            "train_source": config.train_source,
-            "eval_source": config.eval_source,
-        }
-
-        print(data_setting)
-
-        # val_pre = ValPre()
-        # val_dataset = RGBXDataset(data_setting, 'val', val_pre)
-        # test_loader, test_sampler = get_test_loader(engine, RGBXDataset,config)
-        all_dev = [0]
-        # segmentor = SegEvaluator(val_dataset, config.num_classes, config.norm_mean,
-        #                                 config.norm_std, None,
-        #                                 config.eval_scale_array, config.eval_flip,
-        #                                 all_dev, config,args.verbose, args.save_path,args.show_image)
-        uncompiled_model = model
-        if args.compile:
-            compiled_model = torch.compile(
-                model, backend="inductor", mode=args.compile_mode
+    lr_policy = WarmUpPolyLR(
+        base_lr,
+        config.lr_power,
+        total_iteration,
+        config.niters_per_epoch * config.warm_up_epoch,
+    )
+    if engine.distributed:
+        logger.info(".............distributed training.............")
+        if torch.cuda.is_available():
+            model.cuda()
+            model = DistributedDataParallel(
+                model,
+                device_ids=[engine.local_rank],
+                output_device=engine.local_rank,
+                find_unused_parameters=False,
             )
-        else:
-            compiled_model = model
+    else:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model.to(device)
 
-        train_timer = gpu_timer()
-        eval_timer = gpu_timer()
+    engine.register_state(dataloader=train_loader, model=model, optimizer=optimizer)
+    if engine.continue_state_object:
+        engine.restore_checkpoint()
 
-        if args.amp:
-            scaler = torch.cuda.amp.GradScaler()
+    optimizer.zero_grad()
 
-        
-        for epoch in range(engine.state.epoch, config.nepochs + 1):
-            model = compiled_model
-            model.train()
-            if engine.distributed:
-                train_sampler.set_epoch(epoch)
-            # bar_format = "{desc}[{elapsed}<{remaining},{rate_fmt}]"
-            # pbar = tqdm(
-            #     range(config.niters_per_epoch),
-            #     file=sys.stdout,
-            #     bar_format=bar_format,
-            #     # range(5),
-            #     # file=sys.stdout,
-            #     # bar_format=bar_format,
-            # )
-            dataloader = iter(train_loader)
+    logger.info("begin trainning:")
+    data_setting = {
+        "rgb_root": config.rgb_root_folder,
+        "rgb_format": config.rgb_format,
+        "gt_root": config.gt_root_folder,
+        "gt_format": config.gt_format,
+        "transform_gt": config.gt_transform,
+        "x_root": config.x_root_folder,
+        "x_format": config.x_format,
+        "x_single_channel": config.x_is_single_channel,
+        "class_names": config.class_names,
+        "train_source": config.train_source,
+        "eval_source": config.eval_source,
+    }
 
-            sum_loss = 0
-            i = 0
-            train_timer.start()
-            for idx in range(config.niters_per_epoch):
-                engine.update_iteration(epoch, idx)
+    print(data_setting)
 
-                # minibatch = dataloader.next()
-                minibatch = next(dataloader)
-                imgs = minibatch["data"]
-                gts = minibatch["label"]
-                modal_xs = minibatch["modal_x"]
+    # val_pre = ValPre()
+    # val_dataset = RGBXDataset(data_setting, 'val', val_pre)
+    # test_loader, test_sampler = get_test_loader(engine, RGBXDataset,config)
+    all_dev = [0]
+    # segmentor = SegEvaluator(val_dataset, config.num_classes, config.norm_mean,
+    #                                 config.norm_std, None,
+    #                                 config.eval_scale_array, config.eval_flip,
+    #                                 all_dev, config,args.verbose, args.save_path,args.show_image)
+    uncompiled_model = model
+    if args.compile:
+        compiled_model = torch.compile(
+            model, backend="inductor", mode=args.compile_mode
+        )
+    else:
+        compiled_model = model
 
-                imgs = imgs.cuda(non_blocking=True)
-                gts = gts.cuda(non_blocking=True)
-                modal_xs = modal_xs.cuda(non_blocking=True)
+    train_timer = gpu_timer()
+    eval_timer = gpu_timer()
 
-                if args.amp:
-                    with torch.autocast(device_type="cuda", dtype=torch.float16):
-                        loss = model(imgs, modal_xs, gts)
-                else:
+    if args.amp:
+        scaler = torch.cuda.amp.GradScaler()
+
+    
+    for epoch in range(engine.state.epoch, config.nepochs + 1):
+        model = compiled_model
+        model.train()
+        if engine.distributed:
+            train_sampler.set_epoch(epoch)
+        # bar_format = "{desc}[{elapsed}<{remaining},{rate_fmt}]"
+        # pbar = tqdm(
+        #     range(config.niters_per_epoch),
+        #     file=sys.stdout,
+        #     bar_format=bar_format,
+        #     # range(5),
+        #     # file=sys.stdout,
+        #     # bar_format=bar_format,
+        # )
+        dataloader = iter(train_loader)
+
+        sum_loss = 0
+        i = 0
+        train_timer.start()
+        for idx in range(config.niters_per_epoch):
+            engine.update_iteration(epoch, idx)
+
+            # minibatch = dataloader.next()
+            minibatch = next(dataloader)
+            imgs = minibatch["data"]
+            gts = minibatch["label"]
+            modal_xs = minibatch["modal_x"]
+
+            imgs = imgs.cuda(non_blocking=True)
+            gts = gts.cuda(non_blocking=True)
+            modal_xs = modal_xs.cuda(non_blocking=True)
+
+            if args.amp:
+                with torch.autocast(device_type="cuda", dtype=torch.float16):
                     loss = model(imgs, modal_xs, gts)
+            else:
+                loss = model(imgs, modal_xs, gts)
 
-                # reduce the whole loss over multi-gpu
-                if engine.distributed:
-                    reduce_loss = all_reduce_tensor(loss, world_size=engine.world_size)
+            # reduce the whole loss over multi-gpu
+            if engine.distributed:
+                reduce_loss = all_reduce_tensor(loss, world_size=engine.world_size)
 
-                if args.amp:
-                    # Scales loss. Calls ``backward()`` on scaled loss to create scaled gradients.
-                    scaler.scale(loss).backward()
-                    # otherwise, optimizer.step() is skipped.
-                    scaler.step(optimizer)
-                    # Updates the scale for next iteration.
-                    scaler.update()
-                    optimizer.zero_grad(
-                        set_to_none=True
-                    )  # TODO: check if set_to_none=True impact the performance
-                else:
-                    optimizer.zero_grad()
-                    loss.backward()
-                    optimizer.step()
+            if args.amp:
+                # Scales loss. Calls ``backward()`` on scaled loss to create scaled gradients.
+                scaler.scale(loss).backward()
+                # otherwise, optimizer.step() is skipped.
+                scaler.step(optimizer)
+                # Updates the scale for next iteration.
+                scaler.update()
+                optimizer.zero_grad(
+                    set_to_none=True
+                )  # TODO: check if set_to_none=True impact the performance
+            else:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
 
-                if not args.amp:
-                    if epoch == 1:
-                        for name, param in model.named_parameters():
-                            if param.grad is None and param.requires_grad:
-                                logger.warning(f"{name} has no grad, please check")
+            if not args.amp:
+                if epoch == 1:
+                    for name, param in model.named_parameters():
+                        if param.grad is None and param.requires_grad:
+                            logger.warning(f"{name} has no grad, please check")
 
-                current_idx = (epoch - 1) * config.niters_per_epoch + idx
-                lr = lr_policy.get_lr(current_idx)
+            current_idx = (epoch - 1) * config.niters_per_epoch + idx
+            lr = lr_policy.get_lr(current_idx)
 
-                for i in range(len(optimizer.param_groups)):
-                    optimizer.param_groups[i]["lr"] = lr
+            for i in range(len(optimizer.param_groups)):
+                optimizer.param_groups[i]["lr"] = lr
 
-                if engine.distributed:
-                    sum_loss += reduce_loss.item()
-                    print_str = (
-                        "Epoch {}/{}".format(epoch, config.nepochs)
-                        + " Iter {}/{}:".format(idx + 1, config.niters_per_epoch)
-                        + " lr=%.4e" % lr
-                        + " loss=%.4f total_loss=%.4f"
-                        % (reduce_loss.item(), (sum_loss / (idx + 1)))
-                    )
+            if engine.distributed:
+                sum_loss += reduce_loss.item()
+                print_str = (
+                    "Epoch {}/{}".format(epoch, config.nepochs)
+                    + " Iter {}/{}:".format(idx + 1, config.niters_per_epoch)
+                    + " lr=%.4e" % lr
+                    + " loss=%.4f total_loss=%.4f"
+                    % (reduce_loss.item(), (sum_loss / (idx + 1)))
+                )
 
-                else:
-                    sum_loss += loss
-                    print_str = (
-                        f"Epoch {epoch}/{config.nepochs} "
-                        + f"Iter {idx + 1}/{config.niters_per_epoch}: "
-                        + f"lr={lr:.4e} loss={loss:.4f} total_loss={(sum_loss / (idx + 1)):.4f}"
-                    )
+            else:
+                sum_loss += loss
+                print_str = (
+                    f"Epoch {epoch}/{config.nepochs} "
+                    + f"Iter {idx + 1}/{config.niters_per_epoch}: "
+                    + f"lr={lr:.4e} loss={loss:.4f} total_loss={(sum_loss / (idx + 1)):.4f}"
+                )
 
-                # if ((idx + 1) % int((config.niters_per_epoch) * 0.1) == 0 or idx == 0) and (
-                #     (engine.distributed and (engine.local_rank == 0)) or (not engine.distributed)
-                # ):
-                #     print(print_str)
-
-                del loss
-                # pbar.set_description(print_str, refresh=False)
-            logger.info(print_str)
-            train_timer.stop()
-
-            # if (engine.distributed and (engine.local_rank == 0)) or (
-            #     not engine.distributed
+            # if ((idx + 1) % int((config.niters_per_epoch) * 0.1) == 0 or idx == 0) and (
+            #     (engine.distributed and (engine.local_rank == 0)) or (not engine.distributed)
             # ):
-            #     tb.add_scalar("train_loss", sum_loss / len(pbar), epoch)
+            #     print(print_str)
 
-            if is_eval(epoch, config):
-                eval_timer.start()
-                torch.cuda.empty_cache()
-                # if args.compile and args.mst and (not args.sliding):
-                #     model = uncompiled_model
-                # TODO: FIX this
-                if engine.distributed:
-                    with torch.no_grad():
-                        model.eval()
-                        device = torch.device("cuda")
-                        if args.val_amp:
-                            with torch.autocast(device_type="cuda", dtype=torch.float16):
-                                if args.mst:
-                                    all_metrics = evaluate_msf(
-                                        model,
-                                        val_loader,
-                                        config,
-                                        device,
-                                        [0.5, 0.75, 1.0, 1.25, 1.5],
-                                        True,
-                                        engine,
-                                        sliding=args.sliding,
-                                    )
-                                else:
-                                    all_metrics = evaluate(
-                                        model,
-                                        val_loader,
-                                        config,
-                                        device,
-                                        engine,
-                                        sliding=args.sliding,
-                                    )
-                        else:
+            del loss
+            # pbar.set_description(print_str, refresh=False)
+        logger.info(print_str)
+        train_timer.stop()
+
+        # if (engine.distributed and (engine.local_rank == 0)) or (
+        #     not engine.distributed
+        # ):
+        #     tb.add_scalar("train_loss", sum_loss / len(pbar), epoch)
+
+        if is_eval(epoch, config):
+            eval_timer.start()
+            torch.cuda.empty_cache()
+            # if args.compile and args.mst and (not args.sliding):
+            #     model = uncompiled_model
+            # TODO: FIX this
+            if engine.distributed:
+                with torch.no_grad():
+                    model.eval()
+                    device = torch.device("cuda")
+                    if args.val_amp:
+                        with torch.autocast(device_type="cuda", dtype=torch.float16):
                             if args.mst:
                                 all_metrics = evaluate_msf(
                                     model,
@@ -485,51 +448,51 @@ with Engine(custom_parser=parser) as engine:
                                     engine,
                                     sliding=args.sliding,
                                 )
-                        if engine.local_rank == 0:
-                            metric = all_metrics[0]
-                            for other_metric in all_metrics[1:]:
-                                metric.update_hist(other_metric.hist)
-                            ious, miou = metric.compute_iou()
-                            acc, macc = metric.compute_pixel_acc()
-                            f1, mf1 = metric.compute_f1()
-                            if miou > best_miou:
-                                best_miou = miou
-                                engine.save_and_link_checkpoint(
-                                    config.log_dir,
-                                    config.log_dir,
-                                    config.log_dir_link,
-                                    infor="_miou_" + str(miou),
-                                    metric=miou,
-                                )
-                            print("miou", miou, "best", best_miou)
-                elif not engine.distributed:
-                    # dit is waar wij zitten 
-                    with torch.no_grad():
-                        model.eval()
-                        device = torch.device("cuda")
-                        if args.val_amp:
-                            with torch.autocast(device_type="cuda", dtype=torch.float16):
-                                if args.mst:
-                                    metric = evaluate_msf(
-                                        model,
-                                        val_loader,
-                                        config,
-                                        device,
-                                        [0.5, 0.75, 1.0, 1.25, 1.5],
-                                        True,
-                                        engine,
-                                        sliding=args.sliding,
-                                    )
-                                else:
-                                    metric = evaluate(
-                                        model,
-                                        val_loader,
-                                        config,
-                                        device,
-                                        engine,
-                                        sliding=args.sliding,
-                                    )
+                    else:
+                        if args.mst:
+                            all_metrics = evaluate_msf(
+                                model,
+                                val_loader,
+                                config,
+                                device,
+                                [0.5, 0.75, 1.0, 1.25, 1.5],
+                                True,
+                                engine,
+                                sliding=args.sliding,
+                            )
                         else:
+                            all_metrics = evaluate(
+                                model,
+                                val_loader,
+                                config,
+                                device,
+                                engine,
+                                sliding=args.sliding,
+                            )
+                    if engine.local_rank == 0:
+                        metric = all_metrics[0]
+                        for other_metric in all_metrics[1:]:
+                            metric.update_hist(other_metric.hist)
+                        ious, miou = metric.compute_iou()
+                        acc, macc = metric.compute_pixel_acc()
+                        f1, mf1 = metric.compute_f1()
+                        if miou > best_miou:
+                            best_miou = miou
+                            engine.save_and_link_checkpoint(
+                                config.log_dir,
+                                config.log_dir,
+                                config.log_dir_link,
+                                infor="_miou_" + str(miou),
+                                metric=miou,
+                            )
+                        print("miou", miou, "best", best_miou)
+            elif not engine.distributed:
+                # dit is waar wij zitten 
+                with torch.no_grad():
+                    model.eval()
+                    device = torch.device("cuda")
+                    if args.val_amp:
+                        with torch.autocast(device_type="cuda", dtype=torch.float16):
                             if args.mst:
                                 metric = evaluate_msf(
                                     model,
@@ -550,46 +513,62 @@ with Engine(custom_parser=parser) as engine:
                                     engine,
                                     sliding=args.sliding,
                                 )
-                        ious, miou = metric.compute_iou()
-                        acc, macc = metric.compute_pixel_acc()
-                        f1, mf1 = metric.compute_f1()
-                        behind_moacc = metric.behind.compute_overall_acc()
-                        infront_moacc = metric.infront.compute_overall_acc()
-                        border_moacc = metric.border.compute_overall_acc()
-                        # print('miou',miou)
-                    # print('acc, macc, f1, mf1, ious, miou',acc, macc, f1, mf1, ious, miou)
+                    else:
+                        if args.mst:
+                            metric = evaluate_msf(
+                                model,
+                                val_loader,
+                                config,
+                                device,
+                                [0.5, 0.75, 1.0, 1.25, 1.5],
+                                True,
+                                engine,
+                                sliding=args.sliding,
+                            )
+                        else:
+                            metric = evaluate(
+                                model,
+                                val_loader,
+                                config,
+                                device,
+                                engine,
+                                sliding=args.sliding,
+                            )
+                    ious, miou = metric.compute_iou()
+                    acc, macc = metric.compute_pixel_acc()
+                    f1, mf1 = metric.compute_f1()
+                    behind_moacc = metric.behind.compute_overall_acc()
+                    infront_moacc = metric.infront.compute_overall_acc()
+                    border_moacc = metric.border.compute_overall_acc()
                     # print('miou',miou)
+                # print('acc, macc, f1, mf1, ious, miou',acc, macc, f1, mf1, ious, miou)
+                # print('miou',miou)
 
-                    
-                    # running mean calculation 
-                    rm5.append(macc)
+                uitmap = "per_beeld"
+                os.makedirs(uitmap, exist_ok=True)
+                naam = f"{os.path.basename(config.dataset_path)}_{'mask' if args.mask else 'nomask'}_s{args.seed}.csv"
+                pad = os.path.join(uitmap, naam)
+                nieuw = not os.path.exists(pad)
+                with open(pad, "a", newline="") as f:
+                    w = csv.DictWriter(f, fieldnames=["epoch", "fn", "regio", "goed", "totaal"])
+                    if nieuw:
+                        w.writeheader()
+                    for rij in metric.per_beeld:
+                        w.writerow({"epoch": epoch, **rij})
 
-                    log_dict = {
-                            "macc": macc,
-                            "miou": miou,
-                            "behind_moacc": behind_moacc,
-                            "infront_moacc": infront_moacc,
-                            "border_moacc": border_moacc,
-                        }
+            eval_timer.stop()
 
-                    if len(rm5) == 5:
-                        log_dict["rm5"] = np.mean(rm5)
-                
-                    run.log(log_dict, step=epoch)
-
-                eval_timer.stop()
-
-            eval_count = 0
-            for i in range(engine.state.epoch + 1, config.nepochs + 1):
-                if is_eval(i, config):
-                    eval_count += 1
-            left_time = (
-                train_timer.mean_time * (config.nepochs - engine.state.epoch)
-                + eval_timer.mean_time * eval_count
-            )
-            eta = (
-                datetime.datetime.now() + datetime.timedelta(seconds=left_time)
-            ).strftime("%Y-%m-%d %H:%M:%S")
-            logger.info(
-                f"Avg train time: {train_timer.mean_time:.2f}s, avg eval time: {eval_timer.mean_time:.2f}s, left eval count: {eval_count}, ETA: {eta}"
-            )
+        eval_count = 0
+        for i in range(engine.state.epoch + 1, config.nepochs + 1):
+            if is_eval(i, config):
+                eval_count += 1
+        left_time = (
+            train_timer.mean_time * (config.nepochs - engine.state.epoch)
+            + eval_timer.mean_time * eval_count
+        )
+        eta = (
+            datetime.datetime.now() + datetime.timedelta(seconds=left_time)
+        ).strftime("%Y-%m-%d %H:%M:%S")
+        logger.info(
+            f"Avg train time: {train_timer.mean_time:.2f}s, avg eval time: {eval_timer.mean_time:.2f}s, left eval count: {eval_count}, ETA: {eta}"
+        )

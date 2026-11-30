@@ -218,6 +218,8 @@ class RGBXDataset(data.Dataset):
         # hier kijken of dit überhauot getriggerd wordt
         # ik denk het wel
         if self._transform_gt:
+            print('gaat fout kil')
+            input()
             gt = self._gt_transform(gt)
 
         x = {}

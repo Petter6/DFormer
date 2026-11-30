@@ -28,7 +28,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt
 
-from make_fashion_occ import KLASSEN, KLEUREN, NAMEN, load_fashion, plaats, schaal_item
+from viz.make_fashion_occ import KLASSEN, KLEUREN, NAMEN, load_fashion, plaats, schaal_item
 
 SUBS = ("RGB", "Label", "Depth", "Region", "Rand")
 

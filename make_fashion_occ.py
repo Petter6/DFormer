@@ -11,8 +11,11 @@ Kleur:   geen kleur. Achtergrond zwart (0); kledingstukken met hun originele Fas
          grijswaarden (0..255, niet herschaald). Donkere stof kan dus net zo zwart zijn als de
          achtergrond. De grens tussen voor en achter blijkt alleen uit textuur/vorm.
          RGB-bestanden hebben 3 identieke kanalen.
-Gaten:   --fill_holes (default aan): volledig omsloten gaten in een kledingstuk (donkere stof onder
-         --mask_thr) worden opgevuld; openingen naar buiten (bv. tussen broekspijpen) blijven open.
+Masker:  --mask_thr (default 0.05): pixels met intensiteit > drempel (op schaal 0..1) horen bij het
+         kledingstuk. Zwakkere pixels (de zachte rand van het opschalen) worden achtergrond (zwart).
+         --mask_thr 0 = geen drempel: elke pixel > 0 hoort erbij.
+Gaten:   --fill_holes (default aan): volledig omsloten gaten in een kledingstuk (pixels die precies
+         0 zijn) worden opgevuld; openingen naar buiten (bv. tussen broekspijpen) blijven open.
 Regio's: Region/  per pixel 0 = achtergrond, 1 = achterste stuk (zichtbaar deel), 2 = voorste stuk.
          Rand/    1 = occlusierand: pixels binnen --rand_px (10) pixels van de grens tussen voorste stuk
                   en zichtbaar achterste stuk, aan beide kanten; anders 0. De buitenrand tegen de
@@ -22,10 +25,10 @@ Twee varianten per aanroep (zelfde scènes, zelfde split, zelfde indices):
   FashionMetOcc_{n}    normaal: voorste stuk zichtbaar voor het achterste.
   FashionZonderOcc_{n} "uitgesneden": het voorste stuk wordt overal zwart (achtergrond), label 0
                      (achtergrond) en achtergronddiepte (254). Het achterste stuk heeft dus een gat
-                     op precies de plek waar het in de normale variant bedekt is. Zo meet je het
-                     effect van een voorste object t.o.v. alleen het weggesneden achterste object.
+                     op precies de plek waar het in de normale variant bedekt is. Baseline/upper bound:
+                     hetzelfde zichtbare achterste stuk, maar zonder occluder ernaast.
   Region/ en Rand/ zijn in beide varianten identiek (dezelfde pixelverzamelingen), zodat je per
-  regio direct kunt vergelijken. In de Cut-variant hebben regio 2 en de voorzijde van de rand
+  regio direct kunt vergelijken. In de Zonder-variant hebben regio 2 en de voorzijde van de rand
   label 0 (achtergrond).
 
 Klassen FashionMNIST: 0 T-shirt, 1 Trouser, 2 Pullover, 3 Dress, 4 Coat, 5 Sandal, 6 Shirt,
@@ -83,12 +86,8 @@ def parse_args():
         default=[0.25, 0.6],
         help="fractie van het achterste stuk dat door het voorste bedekt wordt (min max)",
     )
-    p.add_argument(
-        "--mask_thr",
-        type=float,
-        default=0.05,
-        help="pixels met helderheid boven deze drempel horen bij het kledingstuk",
-    )
+    p.add_argument("--mask_thr", type=float, default=0.05,
+                   help="pixels met intensiteit (0..1) boven deze drempel horen bij het kledingstuk")
     p.add_argument("--fill_holes", default=True, action=argparse.BooleanOptionalAction,
                    help="omsloten gaten in een kledingstuk opvullen (--no-fill_holes om uit te zetten)")
     p.add_argument(
@@ -194,7 +193,7 @@ def maak_scene(klassen, imgs, idx_per_class, args, rng, max_pogingen=500):
         "zichtbaar_achter": round(float(zichtbaar_achter), 3),
         "rand_pixels": int(rand.sum()),
     }
-    # Cut-variant: voorste stuk wordt achtergrond (zwart, label 0, achtergronddiepte)
+    # Zonder-variant: voorste stuk wordt achtergrond (zwart, label 0, achtergronddiepte)
     grijs_cut, label_cut, depth_cut = grijs.copy(), label.copy(), depth.copy()
     grijs_cut[m_voor] = 0
     label_cut[m_voor] = 0
@@ -312,7 +311,6 @@ def main():
             print(
                 f"{prefix}_{n}: overlap gemiddeld {ov.mean():.2f} (min {ov.min():.2f}, max {ov.max():.2f})"
             )
-
 
 if __name__ == "__main__":
     main()
