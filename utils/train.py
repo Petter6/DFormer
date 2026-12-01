@@ -25,6 +25,7 @@ import uuid
 import csv
 import wandb
 from collections import deque
+import math
 
 # from eval import evaluate_mid
 
@@ -67,6 +68,11 @@ torch._dynamo.config.suppress_errors = True
 # torch._dynamo.config.automatic_dynamic_shapes = False
 
 args = parser.parse_args()
+
+patience = 500
+beste_score = -float("inf")
+beste_epoch = 0
+
 
 def is_eval(epoch, config):
     return epoch == 1 or epoch % 25 == 0
@@ -149,11 +155,20 @@ with Engine(custom_parser=parser) as engine:
         config.bn_momentum = run.config.get("bn_momentum", config.bn_momentum)
         config.drop_path_rate = run.config.get("drop_path_rate", config.drop_path_rate)
 
-        config.niters_per_epoch = config.num_train_imgs // config.batch_size + 1
+        config.niters_per_epoch = math.ceil(config.num_train_imgs / config.batch_size)
 
         config.mask = args.mask
         config.augmentaties = args.augmentaties
         config.seed = args.seed
+
+        dataset = os.path.basename(os.path.normpath(config.dataset_path))
+        run.config.update(
+            {"dataset": dataset, "mask": args.mask},
+            allow_val_change=True,
+        )
+
+        run.name = f"{dataset}_{'mask' if args.mask else 'nomask'}_s{args.seed}"
+        run.tags = run.tags + (dataset, "mask" if args.mask else "nomask")
 
         if args.epochs != 0:
             config.nepochs = args.epochs
@@ -214,7 +229,9 @@ with Engine(custom_parser=parser) as engine:
         for k in args.__dict__:
             logger.info(k + ": " + str(args.__dict__[k]))
 
-        criterion = nn.CrossEntropyLoss(reduction="none", ignore_index=config.background)
+        criterion = nn.CrossEntropyLoss(
+            reduction="none", ignore_index=config.background
+        )
 
         if args.syncbn:
             BatchNorm2d = nn.SyncBatchNorm
@@ -305,8 +322,6 @@ with Engine(custom_parser=parser) as engine:
             "eval_source": config.eval_source,
         }
 
-        print(data_setting)
-
         # val_pre = ValPre()
         # val_dataset = RGBXDataset(data_setting, 'val', val_pre)
         # test_loader, test_sampler = get_test_loader(engine, RGBXDataset,config)
@@ -329,7 +344,6 @@ with Engine(custom_parser=parser) as engine:
         if args.amp:
             scaler = torch.cuda.amp.GradScaler()
 
-        
         for epoch in range(engine.state.epoch, config.nepochs + 1):
             model = compiled_model
             model.train()
@@ -443,7 +457,9 @@ with Engine(custom_parser=parser) as engine:
                         model.eval()
                         device = torch.device("cuda")
                         if args.val_amp:
-                            with torch.autocast(device_type="cuda", dtype=torch.float16):
+                            with torch.autocast(
+                                device_type="cuda", dtype=torch.float16
+                            ):
                                 if args.mst:
                                     all_metrics = evaluate_msf(
                                         model,
@@ -503,12 +519,14 @@ with Engine(custom_parser=parser) as engine:
                                 )
                             print("miou", miou, "best", best_miou)
                 elif not engine.distributed:
-                    # dit is waar wij zitten 
+                    # dit is waar wij zitten
                     with torch.no_grad():
                         model.eval()
                         device = torch.device("cuda")
                         if args.val_amp:
-                            with torch.autocast(device_type="cuda", dtype=torch.float16):
+                            with torch.autocast(
+                                device_type="cuda", dtype=torch.float16
+                            ):
                                 if args.mst:
                                     metric = evaluate_msf(
                                         model,
@@ -556,26 +574,35 @@ with Engine(custom_parser=parser) as engine:
                         behind_moacc = metric.behind.compute_overall_acc()
                         infront_moacc = metric.infront.compute_overall_acc()
                         border_moacc = metric.border.compute_overall_acc()
-                        # print('miou',miou)
-                    # print('acc, macc, f1, mf1, ious, miou',acc, macc, f1, mf1, ious, miou)
-                    # print('miou',miou)
 
-                    
-                    # running mean calculation 
+                    # running mean calculation
                     rm5.append(macc)
 
                     log_dict = {
-                            "macc": macc,
-                            "miou": miou,
-                            "behind_moacc": behind_moacc,
-                            "infront_moacc": infront_moacc,
-                            "border_moacc": border_moacc,
-                        }
+                        "macc": macc,
+                        "miou": miou,
+                        "behind_moacc": behind_moacc,
+                        "infront_moacc": infront_moacc,
+                        "border_moacc": border_moacc,
+                    }
 
                     if len(rm5) == 5:
                         log_dict["rm5"] = np.mean(rm5)
-                
+
                     run.log(log_dict, step=epoch)
+
+                    score = log_dict.get("rm5")
+                    if score is not None:
+                        if score > beste_score:
+                            beste_score = score
+                            beste_epoch = epoch
+                        elif epoch - beste_epoch >= patience:
+                            logger.info(
+                                f"early stop op epoch {epoch}, beste rm5 {beste_score:.2f} op epoch {beste_epoch}"
+                            )
+                            run.summary["stop_epoch"] = epoch
+                            run.summary["beste_epoch"] = beste_epoch
+                            break
 
                 eval_timer.stop()
 

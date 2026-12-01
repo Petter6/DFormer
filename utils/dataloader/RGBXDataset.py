@@ -135,7 +135,12 @@ def get_path(
             _rand_path,
             item_name.replace(".jpg", "").replace(".png", "") + _rand_format,
         )
-    path_result = {"rgb_path": rgb_path, "gt_path": gt_path, "region_path": region_path, "rand_path": rand_path}
+    path_result = {
+        "rgb_path": rgb_path,
+        "gt_path": gt_path,
+        "region_path": region_path,
+        "rand_path": rand_path,
+    }
     for modal in x_modal:
         path_result[modal + "_path"] = eval(modal + "_path")
     return path_result
@@ -206,18 +211,19 @@ class RGBXDataset(data.Dataset):
             path_dict["gt_path"], cv2.IMREAD_GRAYSCALE, dtype=np.uint8
         )
 
-        if self._split_name == 'val':
+        if self._split_name == "val":
             region = self._open_image(
                 path_dict["region_path"], cv2.IMREAD_GRAYSCALE, dtype=np.uint8
             )
             rand = self._open_image(
                 path_dict["rand_path"], cv2.IMREAD_GRAYSCALE, dtype=np.uint8
             )
-        
 
         # hier kijken of dit überhauot getriggerd wordt
         # ik denk het wel
         if self._transform_gt:
+            print("fout")
+            input()
             gt = self._gt_transform(gt)
 
         x = {}
@@ -247,7 +253,7 @@ class RGBXDataset(data.Dataset):
         # else:
         #     x = self._open_image(x_path, cv2.COLOR_BGR2RGB)
 
-        if self._split_name == 'val':
+        if self._split_name == "val":
             if self.preprocess is not None:
                 rgb, gt, region, rand, x = self.preprocess(rgb, gt, region, rand, x)
         else:
@@ -257,7 +263,7 @@ class RGBXDataset(data.Dataset):
         rgb = torch.from_numpy(np.ascontiguousarray(rgb)).float()
         gt = torch.from_numpy(np.ascontiguousarray(gt)).long()
 
-        if self._split_name == 'val':
+        if self._split_name == "val":
             region = torch.from_numpy(np.ascontiguousarray(region)).long()
             rand = torch.from_numpy(np.ascontiguousarray(rand)).long()
         # for modal in x:
@@ -272,7 +278,7 @@ class RGBXDataset(data.Dataset):
         #     gt = torch.from_numpy(np.ascontiguousarray(gt)).long()
         #     x = torch.from_numpy(np.ascontiguousarray(x)).float()
 
-        if self._split_name == 'val':
+        if self._split_name == "val":
             output_dict = dict(
                 data=rgb,
                 label=gt,
@@ -280,7 +286,7 @@ class RGBXDataset(data.Dataset):
                 rand=rand,
                 modal_x=x,
                 fn=str(path_dict["rgb_path"]),
-                n=len(self._file_names)
+                n=len(self._file_names),
             )
         else:
             output_dict = dict(
@@ -288,9 +294,9 @@ class RGBXDataset(data.Dataset):
                 label=gt,
                 modal_x=x,
                 fn=str(path_dict["rgb_path"]),
-                n=len(self._file_names)
+                n=len(self._file_names),
             )
-        
+
         return output_dict
 
     def _get_file_names(self, split_name):

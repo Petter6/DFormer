@@ -5,21 +5,15 @@ from .. import *
 C.dataset_name = os.environ.get(
     "DATASET", "DeStijl"
 )  # default als de variabele niet gezet is
-C.num_train_imgs = int(os.environ.get(
-    "DS_SIZE", 100
-)) 
-C.batch_size = int(os.environ.get(
-    "BS", 20
-))  # default als de variabele niet gezet is
-C.lr = float(os.environ.get(
-    "LR", 1e-4
-))  
+C.num_train_imgs = int(os.environ.get("DS_SIZE", 100))
+C.batch_size = int(os.environ.get("BS", 20))  # default als de variabele niet gezet is
+C.lr = float(os.environ.get("LR", 1e-4))
 C.dataset_path = osp.join(C.root_dir, C.dataset_name)
 C.rgb_root_folder = osp.join(C.dataset_path, "RGB")
 C.rgb_format = ".png"
 C.gt_root_folder = osp.join(C.dataset_path, "Label")
 C.gt_format = ".png"
-C.gt_transform = True
+C.gt_transform = False
 C.region_root_folder = osp.join(C.dataset_path, "Region")
 C.region_format = ".png"
 C.rand_root_folder = osp.join(C.dataset_path, "Rand")
