@@ -20,4 +20,4 @@ export WANDB_DIR=/tudelft.net/staff-homes-linux/r/pjwreijalt/DFormer/wandb
 MY=/tudelft.net/staff-homes-linux/r/pjwreijalt
 
 cd "$SLURM_SUBMIT_DIR"
-apptainer exec --nv --home $MY ./container.sif wandb agent --count 1 reijaldinho-tu-delft/FashionMnist-occ/ldvhnt69
+apptainer exec --nv --home $MY ./container.sif wandb agent --count 1 reijaldinho-tu-delft/FashionMnist-occ/lhw1jo5t

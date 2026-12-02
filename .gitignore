@@ -174,7 +174,7 @@ train*.sh
 eval*.sh
 infer*.sh
 .ruff_cache
-wands/
+wandb/
 
 # temp ignore:
 **/*_temp*
