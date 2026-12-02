@@ -58,6 +58,7 @@ parser.add_argument("--mask", default=True, action=argparse.BooleanOptionalActio
 parser.add_argument(
     "--augmentaties", default=True, action=argparse.BooleanOptionalAction
 )
+parser.add_argument("--save_ckpt", default=False, action=argparse.BooleanOptionalAction)
 # parser.add_argument('--save_path', '-p', default=None)
 
 # os.environ['MASTER_PORT'] = '169710'
@@ -154,9 +155,7 @@ with Engine(custom_parser=parser) as engine:
         config.weight_decay = run.config.get("weight_decay", config.weight_decay)
         config.bn_momentum = run.config.get("bn_momentum", config.bn_momentum)
         config.drop_path_rate = run.config.get("drop_path_rate", config.drop_path_rate)
-
         config.niters_per_epoch = math.ceil(config.num_train_imgs / config.batch_size)
-
         config.mask = args.mask
         config.augmentaties = args.augmentaties
         config.seed = args.seed
@@ -174,6 +173,11 @@ with Engine(custom_parser=parser) as engine:
             config.nepochs = args.epochs
 
         rm5 = deque(maxlen=5)
+
+        best_miou = -1.0
+        ckpt_dir = "checkpoints"
+        os.makedirs(ckpt_dir, exist_ok=True)
+        ckpt_pad = os.path.join(ckpt_dir, f"{run.name}_{run.id}.pth")
 
         if args.use_seed:
             set_seed(config.seed)
@@ -590,6 +594,27 @@ with Engine(custom_parser=parser) as engine:
                         log_dict["rm5"] = np.mean(rm5)
 
                     run.log(log_dict, step=epoch)
+
+                    if miou > best_miou:
+                        best_miou = miou
+                        run.summary["best_miou"] = miou
+                        run.summary["best_miou_epoch"] = epoch
+                        if args.save_ckpt:
+                            torch.save(
+                                {
+                                    "model": uncompiled_model.state_dict(),
+                                    "epoch": epoch,
+                                    "miou": miou,
+                                    "macc": macc,
+                                    "lr": config.lr,
+                                    "weight_decay": config.weight_decay,
+                                    "dataset": dataset,
+                                    "mask": args.mask,
+                                    "seed": args.seed,
+                                },
+                                ckpt_pad,
+                            )
+                            logger.info(f"checkpoint opgeslagen: {ckpt_pad} (miou {miou:.2f}, epoch {epoch})")
 
                     score = log_dict.get("rm5")
                     if score is not None:

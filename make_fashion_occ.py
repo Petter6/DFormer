@@ -186,8 +186,8 @@ def maak_scene(klassen, imgs, idx_per_class, args, rng, max_pogingen=500):
     # Regio's: 0 = achtergrond, 1 = zichtbaar achterste stuk, 2 = voorste stuk
     zicht_achter = m_achter & ~m_voor
     region = np.zeros((c, c), np.uint8)
-    region[zicht_achter] = 1
-    region[m_voor] = 2
+    region[zicht_achter] = 255
+    region[m_voor] = 0
 
     # Occlusierand: zichtbaar-achter-pixels dicht bij het voorste stuk, en voorste-stuk-pixels
     # dicht bij het zichtbare achterste stuk (Euclidische afstand <= rand_px)
