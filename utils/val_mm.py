@@ -87,6 +87,8 @@ def evaluate(model, dataloader, config, device, engine, save_dir=None, sliding=F
     metrics_infront = Metrics(n_classes, config.background, device)
     metrics_border = Metrics(n_classes, config.background, device)
 
+    per_beeld = []
+
     for idx, minibatch in enumerate(dataloader):
         if ((idx + 1) % int(len(dataloader) * 0.5) == 0 or idx == 0) and (
             (engine.distributed and (engine.local_rank == 0))
@@ -133,6 +135,22 @@ def evaluate(model, dataloader, config, device, engine, save_dir=None, sliding=F
         metrics_behind.update(preds, behind_labels)
         metrics_infront.update(preds, infront_labels)
         metrics_border.update(preds, border_labels)
+
+        pred_lbl = preds.argmax(dim=1)
+        for b in range(B):
+            for regio, lab in (
+                ("alles", labels),
+                ("behind", behind_labels),
+                ("infront", infront_labels),
+                ("border", border_labels),
+            ):
+                geldig = lab[b] != config.background
+                per_beeld.append({
+                    "fn": minibatch["fn"][b],
+                    "regio": regio,
+                    "goed": int((pred_lbl[b][geldig] == lab[b][geldig]).sum()),
+                    "totaal": int(geldig.sum()),
+                })
 
         # for i in range(B):
         #     metrics.update(preds[i].unsqueeze(0), labels[i].unsqueeze(0))
@@ -201,6 +219,7 @@ def evaluate(model, dataloader, config, device, engine, save_dir=None, sliding=F
     metrics.behind = metrics_behind
     metrics.infront = metrics_infront
     metrics.border = metrics_border
+    metrics.per_beeld = per_beeld
 
     # ious, miou = metrics.compute_iou()
     # acc, macc = metrics.compute_pixel_acc()

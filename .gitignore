@@ -187,6 +187,11 @@ fashion_raw/
 graphy.py
 mnist_raw/
 results/
+caltech_raw/
+eval_ckpts.py
+eval_test/
+plot_paren_verschil.py
+plot_samenvatting.py
 
 plot_results_dir.py
 plot_vergelijk_bestanden.py

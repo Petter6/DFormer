@@ -227,7 +227,9 @@ with Engine(custom_parser=parser) as engine:
                 else int(args.gpus)
             ),
         )
-        logger.info(f"val dataset len:{len(val_loader) * int(args.gpus)}")
+        logger.info(
+            f"val beelden: {len(val_loader.dataset)}, val batch size: {val_loader.batch_size}, batches: {len(val_loader)}"
+        )
 
         logger.info("args parsed:")
         for k in args.__dict__:
@@ -614,7 +616,9 @@ with Engine(custom_parser=parser) as engine:
                                 },
                                 ckpt_pad,
                             )
-                            logger.info(f"checkpoint opgeslagen: {ckpt_pad} (miou {miou:.2f}, epoch {epoch})")
+                            logger.info(
+                                f"checkpoint opgeslagen: {ckpt_pad} (miou {miou:.2f}, epoch {epoch})"
+                            )
 
                     score = log_dict.get("rm5")
                     if score is not None:

@@ -29,8 +29,8 @@ C.train_source = osp.join(C.dataset_path, "train.txt")
 C.eval_source = osp.join(C.dataset_path, "test.txt")
 C.is_test = True
 C.num_eval_imgs = 300
-C.num_classes = 11
-C.class_names = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "bg"]
+C.num_classes = int(os.environ.get("NUM_CLASSES", 11))
+C.class_names = ["bg"] + [str(i) for i in range(1, C.num_classes)]
 
 """Image Config"""
 C.background = 255

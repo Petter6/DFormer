@@ -15,6 +15,7 @@ set -uo pipefail
 
 export DATASET="FashionCleanOcc_512"
 export DS_SIZE=512
+export NUM_CLASSES=11
 export PYTHONPATH="$SLURM_SUBMIT_DIR":${PYTHONPATH:-}
 export WANDB_DIR=/tudelft.net/staff-homes-linux/r/pjwreijalt/DFormer/wandb
 MY=/tudelft.net/staff-homes-linux/r/pjwreijalt

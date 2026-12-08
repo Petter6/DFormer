@@ -13,9 +13,17 @@
 
 set -uo pipefail
 
-DATASETS=(FashionCleanOcc_512 FashionMetOcc_512)
-MASKS=(--mask --no-mask)
+DATASETS=(FashionCaltechCleanOcc_512 FashionCaltechMetOcc_512 FashionCaltechPaarsOcc_512 FashionCaltechVoorOcc_512 FashionCaltechZonderOcc_512)
+MASKS=(--no-mask)
 N_SEEDS=5
+
+declare -A NUM_CLASSES_DICT=(
+  [FashionCaltechCleanOcc_512]=11
+  [FashionCaltechMetOcc_512]=21
+  [FashionCaltechZonderOcc_512]=11
+  [FashionCaltechPaarsOcc_512]=12
+  [FashionCaltechVoorOcc_512]=11
+)
 
 # sbatch: array-index; interactief: eerste argument (default 0)
 TASK_ID=${SLURM_ARRAY_TASK_ID:-${1:-0}}
@@ -25,10 +33,12 @@ N_TOTAAL=$(( ${#DATASETS[@]} * ${#MASKS[@]} * N_SEEDS ))
 SEED=$(( TASK_ID % N_SEEDS ))
 MASK=${MASKS[$(( (TASK_ID / N_SEEDS) % ${#MASKS[@]} ))]}
 DATASET=${DATASETS[$(( TASK_ID / (N_SEEDS * ${#MASKS[@]}) ))]}
-echo "taak $TASK_ID: $DATASET $MASK seed=$SEED"
+NUM_CLASSES=${NUM_CLASSES_DICT[$DATASET]}
+echo "taak $TASK_ID: $DATASET $MASK seed=$SEED, num_classes=$NUM_CLASSES"
 
 export DATASET
 export DS_SIZE=${DATASET##*_}
+export NUM_CLASSES
 
 MY=/tudelft.net/staff-homes-linux/r/pjwreijalt
 export WANDB_DIR=$MY/DFormer/wandb
