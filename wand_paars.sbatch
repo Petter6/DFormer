@@ -1,13 +1,14 @@
 #!/bin/bash
-#SBATCH --job-name=mask-sweep
+#SBATCH --job-name=occ-seeds
 #SBATCH --account=daic-eemcs-insy-prb
 #SBATCH --partition=daic-eemcs-insy-prb,daic-eemcs-insy,daic-all,all
 #SBATCH --time=36:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --gres=gpu:nvidia_a40:1
+#SBATCH --exclude=gpu03
 #SBATCH --mem=16G
-#SBATCH --array=0-10
+#SBATCH --array=0-24          
 #SBATCH --output=slurm-%A_%a.out
 #SBATCH --error=slurm-%A_%a.err
 

@@ -6,15 +6,16 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --gres=gpu:nvidia_a40:1
+#SBATCH --exclude=gpu03
 #SBATCH --mem=16G
-#SBATCH --array=0-19            # 3 datasets x 2 masks x 5 seeds = 30
+#SBATCH --array=0-4        
 #SBATCH --output=slurm-%A_%a.out
 #SBATCH --error=slurm-%A_%a.err
 
 set -uo pipefail
 
-DATASETS=(FashionCaltechCleanOcc_512 FashionCaltechMetOcc_512 FashionCaltechPaarsOcc_512 FashionCaltechVoorOcc_512 FashionCaltechZonderOcc_512)
-MASKS=(--no-mask)
+DATASETS=(FashionCaltechMetOcc_512)
+MASKS=(--mask)
 N_SEEDS=5
 
 declare -A NUM_CLASSES_DICT=(
