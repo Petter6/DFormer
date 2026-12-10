@@ -11,7 +11,7 @@ C.optimizer = "AdamW"
 """Train Config"""
 C.lr_power = 0.9
 C.momentum = 0.9
-C.weight_decay = 0.016
+C.weight_decay = 0.05
 C.nepochs = 2000
 C.niters_per_epoch = C.num_train_imgs // C.batch_size + 1
 C.num_workers = 0

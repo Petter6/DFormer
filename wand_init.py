@@ -9,8 +9,9 @@ metric = {"name": "rm5", "goal": "maximize"}
 sweep_config["metric"] = metric
 
 parameters_dict = {
-    "lr": {"distribution": "log_uniform_values", "min": 0.00001, "max": 0.0030},
+    "lr": {"distribution": "log_uniform_values", "min": 0.0001, "max": 0.0010},
     "weight_decay": {"distribution": "log_uniform_values", "min": 0.0001, "max": 0.1},
+    "batch_size": {"values": [8, 16, 32, 64, 128]},
 }
 
 sweep_config["parameters"] = parameters_dict

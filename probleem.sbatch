@@ -14,8 +14,8 @@
 
 set -uo pipefail
 
-DATASETS=(FashionCaltechMetOcc_512)
-MASKS=(--mask)
+DATASETS=(FashionCaltechZonderOcc_512)
+MASKS=(--no-mask)
 N_SEEDS=5
 
 declare -A NUM_CLASSES_DICT=(
